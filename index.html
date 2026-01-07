@@ -1,0 +1,375 @@
+<<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Data Jump – Mobile Friendly</title>
+
+<style>
+body { margin:0; background:black; overflow:hidden; font-family:Arial; }
+canvas { display:block; margin:auto; background:#87CEEB; border:3px solid black; }
+
+/* 居中屏幕元素 */
+#startScreen, #quizBox, #gameOverBox, #winBox {
+  position:absolute; width:100%; text-align:center;
+  top:25%; color:white; font-size:34px;
+  text-shadow:2px 2px 3px black;
+}
+
+button { padding:12px 25px; font-size:22px; cursor:pointer; margin-top:15px; }
+#quizOptions button { font-size:18px; margin:8px; }
+
+#hud {
+  position:absolute; left:20px; top:10px;
+  color:white; font-size:22px;
+  text-shadow:2px 2px 2px black;
+}
+
+/* 半透明触控提示 */
+#touchHint {
+  position:absolute;
+  top:10px;
+  width:100%;
+  text-align:center;
+  color:white;
+  font-size:20px;
+  text-shadow:1px 1px 2px black;
+  opacity:0.7;
+  pointer-events:none;
+}
+
+/* 📱 Mobile Controls 白底蓝字矩形按钮，居中 */
+#mobileControls{
+  position:fixed;
+  bottom:0px;
+  width:100%;
+  display:flex;
+  justify-content:center;
+  z-index:10;
+}
+#mobileButtons {
+  display:flex;
+  justify-content:space-between;
+  width:80%;
+  max-width:400px;
+}
+#mobileButtons button{
+  flex:1;
+  margin:0 5px;
+  height:60px;
+  font-size:24px;
+  border-radius:10px;
+  background:white;
+  color:#007BFF;
+  border:none;
+  font-weight:bold;
+  user-select:none;
+  -webkit-user-select:none;
+  -ms-user-select:none;
+}
+
+/* 🏆 Leaderboard */
+#leaderboard {
+  position:absolute;
+  top:80px;
+  right:20px;
+  color:white; background:rgba(0,0,0,0.6);
+  padding:10px; font-size:18px; border-radius:8px;
+  max-width:200px;
+  transition: max-height 0.3s ease, opacity 0.3s ease;
+  overflow:hidden;
+}
+
+/* 📱 手机屏幕缩小排行榜，可收起 */
+#mobileLeaderboardToggle {
+  display:none;
+  position:fixed;
+  top:10px;
+  right:10px;
+  z-index:20;
+  background:white;
+  color:#007BFF;
+  border:none;
+  border-radius:8px;
+  padding:6px 10px;
+  font-size:16px;
+}
+
+#mobileLeaderboardToggle span {
+  display:inline-block;
+  margin-left:5px;
+  transition: transform 0.3s;
+}
+
+@media (max-width:700px){
+  #leaderboard {
+    display:block;
+    max-height:0;
+    opacity:0;
+    font-size:14px;
+    padding:0 6px;
+    max-width:140px;
+  }
+  #mobileLeaderboardToggle { display:block; }
+}
+</style>
+</head>
+
+<body>
+
+<div id="startScreen">
+  <h1>🍄 DATA JUMP </h1>
+  <p>⬅ ➡ Move | ⬆ Jump</p>
+  <button onclick="startGame()">START</button>
+</div>
+
+<canvas id="game"></canvas>
+<div id="hud">Score: 0 | Words: 0 | Coins: 0 | ❤️❤️❤️</div>
+
+<div id="touchHint">Tap left/right to move, tap top to jump</div>
+
+<div id="quizBox" style="display:none;">
+  <div id="quizWord"></div>
+  <div id="quizOptions"></div>
+</div>
+
+<div id="gameOverBox" style="display:none;">
+  💀 GAME OVER 💀<br>
+  <button onclick="restart()">PLAY AGAIN</button>
+</div>
+
+<div id="winBox" style="display:none;">
+  🎉 YOU WIN 🎉<br>
+  <button onclick="restart()">PLAY AGAIN</button>
+</div>
+
+<!-- 移动端排行榜按钮 -->
+<button id="mobileLeaderboardToggle" onclick="toggleMobileLeaderboard()">🏆 Leaderboard <span id="arrow">▼</span></button>
+<div id="leaderboard"></div>
+
+<div id="mobileControls">
+  <div id="mobileButtons">
+    <button id="leftBtn">⬅</button>
+    <button id="jumpBtn">⬆</button>
+    <button id="rightBtn">➡</button>
+  </div>
+</div>
+
+<audio id="bgm" src="data:audio/mp3;base64,[BGM_BASE64]" loop></audio>
+<audio id="coinSound" src="data:audio/wav;base64,[COIN_BASE64]"></audio>
+<audio id="correctSound" src="data:audio/wav;base64,[CORRECT_BASE64]"></audio>
+<audio id="wrongSound" src="data:audio/wav;base64,[WRONG_BASE64]"></audio>
+
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-compat.js"></script>
+
+<script>
+// Firebase 配置
+const firebaseConfig = {
+  apiKey: "AIzaSyCtk3dt7sRfT7iCm2IEUGx6Ylb-cCTg9ZI",
+  authDomain: "mario-game-b92b3.firebaseapp.com",
+  projectId: "mario-game-b92b3",
+  storageBucket: "mario-game-b92b3.firebasestorage.app",
+  messagingSenderId: "806403781988",
+  appId: "1:806403781988:web:a6be45fe1aea0762803671"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.firestore();
+
+function saveScoreToFirebase(playerName){
+  db.collection("scores").add({
+    name:playerName, score:score, coins:coinCount, wordsCollected:collected,
+    timestamp:firebase.firestore.FieldValue.serverTimestamp()
+  }).then(()=>{ alert("Score saved to leaderboard!"); fetchLeaderboard(); })
+    .catch(e=>console.error("Error saving score:",e));
+}
+
+function fetchLeaderboard(){
+  db.collection("scores").orderBy("score","desc").limit(10).get()
+    .then(snapshot=>{
+      const lb=document.getElementById("leaderboard");
+      let html="<b>🏆 Leaderboard</b><br>";
+      snapshot.forEach((doc,i)=>{ const d=doc.data(); html+=`${i+1}. ${d.name} - ${d.score}<br>`; });
+      lb.innerHTML = html;
+    });
+}
+
+// 手机端显示/隐藏 leaderboard 并切换箭头
+function toggleMobileLeaderboard(){
+  const lb = document.getElementById("leaderboard");
+  const arrow = document.getElementById("arrow");
+  if(lb.style.maxHeight === "0px" || lb.style.maxHeight===""){
+    lb.style.maxHeight = "500px"; 
+    lb.style.opacity = "1";
+    arrow.style.transform = "rotate(180deg)";
+  } else {
+    lb.style.maxHeight = "0px";
+    lb.style.opacity = "0";
+    arrow.style.transform = "rotate(0deg)";
+  }
+}
+
+// 页面加载时初始化 leaderboard 默认状态
+window.addEventListener("load", () => {
+  const lb = document.getElementById("leaderboard");
+  if(window.innerWidth <= 700){ 
+    lb.style.maxHeight = "0px";
+    lb.style.opacity = "0";
+  } else {
+    lb.style.maxHeight = "500px";
+    lb.style.opacity = "1";
+  }
+  fetchLeaderboard();
+});
+</script>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+
+const bgm=document.getElementById("bgm");
+const coinSound=document.getElementById("coinSound");
+const correctSound=document.getElementById("correctSound");
+const wrongSound=document.getElementById("wrongSound");
+
+const WORLD_WIDTH=3000;
+const WORLD_HEIGHT=600;
+let camX=0, camY=0;
+let player={ x:100,y:450,w:40,h:40,dx:0,dy:0,onGround:false };
+const gravity=0.6;
+
+const platforms=[{x:0,y:500,w:3000,h:40},{x:400,y:430,w:200,h:20},{x:900,y:400,w:200,h:20},
+  {x:1400,y:370,w:200,h:20},{x:1900,y:420,w:200,h:20},{x:2400,y:390,w:200,h:20}];
+
+const wordBank=[{w:"volume", m:"how much data we have"},{w:"velocity", m:"speed data is accumulated"},
+  {w:"variety", m:"different formats from different sources"},{w:"variability", m:"inconsistent data"},
+  {w:"veracity", m:"trust in the data"},{w:"validity", m:"process to discard bad data"},
+  {w:"volatility", m:"tendency to change over time"},{w:"vulnerability", m:"risk of data breach"},
+  {w:"visualization", m:"using charts and graphs"},{w:"value", m:"improve business performance"},
+  {w:"virality", m:"spreading speed"},{w:"venue", m:"different sources via different platform"},
+  {w:"vocabulary", m:"data terminology"},{w:"vagueness", m:"indistinctness of existence in a data"},
+  {w:"verbosity", m:"information that is wrong"},{w:"voluntariness", m:"volunteer by different organisations without any interference"},
+  {w:"versatility", m:"flexible enough to be used differently for different context"}];
+
+let words=[], coins=[];
+function spawnWords(){ let bank = [...wordBank]; for(let i=0;i<6;i++){ if(bank.length===0) break; let idx=Math.floor(Math.random()*bank.length); let pick = bank.splice(idx,1)[0]; words.push({x:400+i*400,y:350,w:100,h:40,word:pick.w,meaning:pick.m,collected:false}); } }
+function spawnCoins(){for(let i=0;i<12;i++){coins.push({x:300+i*230,y:320-(i%3)*40,r:12,collected:false,flash:0});}}
+spawnWords(); spawnCoins();
+
+let score=0,collected=0,lives=3,coinCount=0;
+let started=false,paused=false,over=false;
+
+function startGame(){ document.getElementById("startScreen").style.display="none"; started=true; bgm.volume=0.4; bgm.play(); loop(); }
+function restart(){ location.reload(); }
+
+let currentWord=null;
+function showQuiz(w){
+  paused=true; currentWord=w;
+  quizBox.style.display="block";
+  quizWord.innerHTML=`Meaning of <b>${w.word}</b>?`;
+
+  let optionsBank = wordBank.map(x=>x.m).filter(m=>m!==w.meaning);
+  let options = [w.meaning];
+  while(options.length<3 && optionsBank.length>0){
+    let idx=Math.floor(Math.random()*optionsBank.length);
+    options.push(optionsBank.splice(idx,1)[0]);
+  }
+  options.sort(()=>Math.random()-0.5);
+
+  quizOptions.innerHTML="";
+  options.forEach(o=>{
+    let btn=document.createElement("button");
+    btn.innerText=o;
+    btn.onclick=()=>selectAnswer(o);
+    quizOptions.appendChild(btn);
+  });
+}
+
+function selectAnswer(ans){
+  if(ans===currentWord.meaning){ score+=10; correctSound.play(); }
+  else{ lives--; wrongSound.play(); }
+  collected++; quizBox.style.display="none"; paused=false;
+  if(lives<=0) endGame();
+  if(collected>=words.length) winGame();
+}
+
+function endGame(){ over=true; bgm.pause(); const name=prompt("Game Over! Enter your name for the leaderboard:"); if(name) saveScoreToFirebase(name); document.getElementById("gameOverBox").style.display="block"; }
+function winGame(){ over=true; bgm.pause(); const name=prompt("You Win! Enter your name for the leaderboard:"); if(name) saveScoreToFirebase(name); document.getElementById("winBox").style.display="block"; }
+
+let keys={};
+document.addEventListener("keydown",e=>keys[e.code]=true);
+document.addEventListener("keyup",e=>keys[e.code]=false);
+
+const leftBtn=document.getElementById("leftBtn");
+const rightBtn=document.getElementById("rightBtn");
+const jumpBtn=document.getElementById("jumpBtn");
+
+function activateButton(btn,key,isJump=false){
+  function startPress(){ if(isJump && player.onGround) player.dy=-12; if(!isJump) keys[key]=true; }
+  function endPress(){ if(!isJump) keys[key]=false; }
+  btn.addEventListener("mousedown",startPress);
+  btn.addEventListener("touchstart",(e)=>{ e.preventDefault(); startPress(); });
+  btn.addEventListener("mouseup",endPress);
+  btn.addEventListener("mouseleave",endPress);
+  btn.addEventListener("touchend",(e)=>{ e.preventDefault(); endPress(); });
+}
+activateButton(leftBtn,"ArrowLeft");
+activateButton(rightBtn,"ArrowRight");
+activateButton(jumpBtn,"ArrowUp",true);
+
+let mobileBtnHeight = document.getElementById("mobileControls").offsetHeight;
+function resizeCanvas(){
+  mobileBtnHeight = document.getElementById("mobileControls").offsetHeight;
+  if(window.innerWidth < 700 && window.innerWidth > window.innerHeight){
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight - mobileBtnHeight - 5;
+  } else {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+}
+window.addEventListener("resize",resizeCanvas);
+resizeCanvas();
+
+function loop(){
+  if(!started||over) return;
+  requestAnimationFrame(loop);
+  if(paused) return;
+
+  player.dx=0;
+  if(keys["ArrowRight"]) player.dx=6;
+  if(keys["ArrowLeft"]) player.dx=-6;
+  if(keys["ArrowUp"] && player.onGround) player.dy=-12;
+
+  player.dy+=gravity;
+  player.x+=player.dx; player.y+=player.dy;
+  player.onGround=false;
+
+  for(let p of platforms){
+    if(player.x<p.x+p.w && player.x+player.w>p.x && player.y+player.h<=p.y+10 && player.y+player.h+player.dy>=p.y){
+      player.y=p.y-player.h; player.dy=0; player.onGround=true;
+    }
+  }
+
+  if(player.x<0){ player.x=0; player.dx=0; player.dy=-6; }
+  if(player.x+player.w>WORLD_WIDTH){ player.x=WORLD_WIDTH-player.w; player.dx=0; player.dy=-6; }
+
+  camX=Math.max(0,Math.min(player.x-canvas.width/2,WORLD_WIDTH-canvas.width));
+  let screenHeight = canvas.height;
+  camY = Math.max(0, Math.min(player.y - screenHeight * 0.5 + player.h/2, WORLD_HEIGHT - screenHeight));
+
+  for(let w of words){ if(!w.collected && player.x<w.x+w.w && player.x+player.w>w.x && player.y<w.y+w.h && player.y+player.h>w.y){ w.collected=true; showQuiz(w); } }
+  for(let c of coins){ if(!c.collected && Math.abs(player.x-c.x)<30 && Math.abs(player.y-c.y)<30){ c.collected=true; score+=5; coinCount++; coinSound.play(); } }
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="#87CEEB"; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle="green"; platforms.forEach(p=>ctx.fillRect(p.x-camX,p.y-camY,p.w,p.h));
+  ctx.fillStyle="yellow"; ctx.font="22px Arial";
+  words.forEach(w=>{ if(!w.collected) ctx.fillText(w.word,w.x-camX,w.y-camY); });
+  coins.forEach(c=>{ if(!c.collected){ c.flash+=0.1; ctx.fillStyle=c.flash%1<0.5?"gold":"#FFD700"; ctx.beginPath(); ctx.arc(c.x-camX,c.y-camY,c.r,0,Math.PI*2); ctx.fill(); } });
+  ctx.fillStyle="red"; ctx.fillRect(player.x-camX,player.y-camY,player.w,player.h);
+
+  document.getElementById("hud").innerText=`Score:${score} | Words:${collected}/${words.length} | Coins:${coinCount} | ${"❤️".repeat(lives)}`;
+}
+</script>
+</body>
+</html>
